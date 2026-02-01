@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ASCII 3D Maze</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            background: #000;
+            color: #0f0;
+            font-family: monospace;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+        }
+        #display {
+            font-size: 10px;
+            line-height: 10px;
+            white-space: pre;
+            letter-spacing: 2px;
+        }
+        #minimap {
+            font-size: 8px;
+            line-height: 8px;
+            white-space: pre;
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 5px;
+            border: 1px solid #0f0;
+        }
+        #info {
+            font-size: 14px;
+            text-align: center;
+        }
+        #victory {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            font-size: 24px;
+        }
+        #victory h1 {
+            font-size: 48px;
+            margin-bottom: 20px;
+            animation: pulse 1s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div id="info">Arrow keys to move | Find the exit!</div>
+        <div id="display"></div>
+        <div id="minimap"></div>
+    </div>
+    <div id="victory">
+        <h1>VICTORY!</h1>
+        <p>You escaped the maze!</p>
+        <p style="margin-top: 20px; font-size: 16px;">Press R to restart</p>
+    </div>
+
+    <script>
+        // Screen dimensions
+        const SCREEN_WIDTH = 80;
+        const SCREEN_HEIGHT = 40;
+
+        // Player settings
+        const FOV = Math.PI / 3;
+        const MOVE_SPEED = 0.08;
+        const ROT_SPEED = 0.06;
+
+        // ASCII density characters (from dense to sparse)
+        const DENSITY = '@%#*+=-:. ';
+
+        // Maze (1 = wall, 0 = empty, 2 = exit)
+        const maze = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1],
+            [1,0,1,0,1,0,1,1,1,1,1,0,1,0,1,1,1,1,0,1],
+            [1,0,1,0,0,0,0,0,0,0,1,0,1,0,1,0,0,0,0,1],
+            [1,0,1,1,1,1,1,1,1,0,1,0,1,0,1,0,1,1,1,1],
+            [1,0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,0,0,0,1],
+            [1,1,1,1,1,1,1,0,1,0,1,1,1,1,1,1,1,1,0,1],
+            [1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,1],
+            [1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,0,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,1],
+            [1,0,1,1,1,1,1,1,1,1,1,1,0,1,0,1,1,1,1,1],
+            [1,0,1,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,1],
+            [1,0,1,0,1,1,1,1,1,1,0,1,0,1,1,1,1,1,0,1],
+            [1,0,1,0,1,0,0,0,0,1,0,1,0,0,0,0,0,1,0,1],
+            [1,0,1,0,1,0,1,1,0,1,0,1,1,1,1,1,0,1,0,1],
+            [1,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,1,0,1],
+            [1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,2,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        const MAP_HEIGHT = maze.length;
+        const MAP_WIDTH = maze[0].length;
+
+        // Player state
+        let player = {
+            x: 1.5,
+            y: 1.5,
+            angle: 0
+        };
+
+        let gameWon = false;
+
+        // Key states
+        const keys = {};
+
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+            if (e.key === 'r' || e.key === 'R') {
+                if (gameWon) restartGame();
+            }
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        function restartGame() {
+            player.x = 1.5;
+            player.y = 1.5;
+            player.angle = 0;
+            gameWon = false;
+            document.getElementById('victory').style.display = 'none';
+        }
+
+        function isWall(x, y) {
+            const mapX = Math.floor(x);
+            const mapY = Math.floor(y);
+            if (mapX < 0 || mapX >= MAP_WIDTH || mapY < 0 || mapY >= MAP_HEIGHT) return true;
+            return maze[mapY][mapX] === 1;
+        }
+
+        function checkExit(x, y) {
+            const mapX = Math.floor(x);
+            const mapY = Math.floor(y);
+            if (mapX >= 0 && mapX < MAP_WIDTH && mapY >= 0 && mapY < MAP_HEIGHT) {
+                return maze[mapY][mapX] === 2;
+            }
+            return false;
+        }
+
+        function castRay(angle) {
+            const rayDirX = Math.cos(angle);
+            const rayDirY = Math.sin(angle);
+
+            let rayX = player.x;
+            let rayY = player.y;
+
+            const stepSize = 0.02;
+            let distance = 0;
+            const maxDistance = 20;
+
+            while (distance < maxDistance) {
+                rayX += rayDirX * stepSize;
+                rayY += rayDirY * stepSize;
+                distance += stepSize;
+
+                if (isWall(rayX, rayY)) {
+                    return distance;
+                }
+            }
+
+            return maxDistance;
+        }
+
+        function render() {
+            let screen = [];
+
+            for (let y = 0; y < SCREEN_HEIGHT; y++) {
+                screen[y] = [];
+                for (let x = 0; x < SCREEN_WIDTH; x++) {
+                    screen[y][x] = ' ';
+                }
+            }
+
+            // Cast rays for each column
+            for (let x = 0; x < SCREEN_WIDTH; x++) {
+                const rayAngle = player.angle - FOV / 2 + (x / SCREEN_WIDTH) * FOV;
+                const distance = castRay(rayAngle);
+
+                // Fix fisheye effect
+                const correctedDistance = distance * Math.cos(rayAngle - player.angle);
+
+                // Calculate wall height
+                const wallHeight = Math.min(SCREEN_HEIGHT, Math.floor(SCREEN_HEIGHT / correctedDistance));
+
+                const wallTop = Math.floor((SCREEN_HEIGHT - wallHeight) / 2);
+                const wallBottom = wallTop + wallHeight;
+
+                // Determine character based on distance
+                const charIndex = Math.min(DENSITY.length - 1, Math.floor(correctedDistance * 0.8));
+                const wallChar = DENSITY[charIndex];
+
+                // Draw ceiling
+                for (let y = 0; y < wallTop; y++) {
+                    screen[y][x] = '.';
+                }
+
+                // Draw wall
+                for (let y = wallTop; y < wallBottom; y++) {
+                    if (y >= 0 && y < SCREEN_HEIGHT) {
+                        screen[y][x] = wallChar;
+                    }
+                }
+
+                // Draw floor
+                for (let y = wallBottom; y < SCREEN_HEIGHT; y++) {
+                    const floorDist = (y - SCREEN_HEIGHT / 2) / (SCREEN_HEIGHT / 2);
+                    const floorChar = floorDist > 0.7 ? '.' : floorDist > 0.4 ? ':' : ' ';
+                    screen[y][x] = floorChar;
+                }
+            }
+
+            // Convert to string
+            let output = '';
+            for (let y = 0; y < SCREEN_HEIGHT; y++) {
+                output += screen[y].join('') + '\n';
+            }
+
+            document.getElementById('display').textContent = output;
+        }
+
+        function renderMinimap() {
+            let output = '';
+            const viewRadius = 5;
+            const playerMapX = Math.floor(player.x);
+            const playerMapY = Math.floor(player.y);
+
+            for (let dy = -viewRadius; dy <= viewRadius; dy++) {
+                for (let dx = -viewRadius; dx <= viewRadius; dx++) {
+                    const mapX = playerMapX + dx;
+                    const mapY = playerMapY + dy;
+
+                    if (dx === 0 && dy === 0) {
+                        // Player direction indicator
+                        const dirX = Math.cos(player.angle);
+                        const dirY = Math.sin(player.angle);
+                        if (Math.abs(dirX) > Math.abs(dirY)) {
+                            output += dirX > 0 ? '>' : '<';
+                        } else {
+                            output += dirY > 0 ? 'v' : '^';
+                        }
+                    } else if (mapX < 0 || mapX >= MAP_WIDTH || mapY < 0 || mapY >= MAP_HEIGHT) {
+                        output += ' ';
+                    } else if (maze[mapY][mapX] === 1) {
+                        output += '#';
+                    } else if (maze[mapY][mapX] === 2) {
+                        output += 'E';
+                    } else {
+                        output += '.';
+                    }
+                }
+                output += '\n';
+            }
+
+            document.getElementById('minimap').textContent = output;
+        }
+
+        function update() {
+            if (gameWon) return;
+
+            // Rotation
+            if (keys['ArrowLeft']) {
+                player.angle -= ROT_SPEED;
+            }
+            if (keys['ArrowRight']) {
+                player.angle += ROT_SPEED;
+            }
+
+            // Movement
+            let moveX = 0;
+            let moveY = 0;
+
+            if (keys['ArrowUp']) {
+                moveX = Math.cos(player.angle) * MOVE_SPEED;
+                moveY = Math.sin(player.angle) * MOVE_SPEED;
+            }
+            if (keys['ArrowDown']) {
+                moveX = -Math.cos(player.angle) * MOVE_SPEED;
+                moveY = -Math.sin(player.angle) * MOVE_SPEED;
+            }
+
+            // Collision detection with sliding
+            const margin = 0.2;
+
+            if (!isWall(player.x + moveX + (moveX > 0 ? margin : -margin), player.y)) {
+                player.x += moveX;
+            }
+            if (!isWall(player.x, player.y + moveY + (moveY > 0 ? margin : -margin))) {
+                player.y += moveY;
+            }
+
+            // Check for victory
+            if (checkExit(player.x, player.y)) {
+                gameWon = true;
+                document.getElementById('victory').style.display = 'flex';
+            }
+        }
+
+        function gameLoop() {
+            update();
+            render();
+            renderMinimap();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start the game
+        gameLoop();
+    </script>
+</body>
+</html>
